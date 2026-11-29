@@ -1105,6 +1105,7 @@ function showArchive(tab){
   if ($("#list").style.display !== "none"){ S.listWasOpen = true; $("#list").style.display = "none"; }
   S.archTab = tab || (S.char && !S.finished ? "person" : "list");
   if (!S.archPerson) S.archPerson = S.char || KEYS[0];
+  $("#hint").style.display = "none";          /* 别从半透明叠层底下透出来 */
   renderArchive();
   $("#archive").classList.add("on");
   syncBack();
@@ -1409,7 +1410,9 @@ function toFinal(){
 
 /* ==================== 回退 ==================== */
 function syncBack(){
-  if ($("#whyDecide").classList.contains("on")){ $("#backBtn").style.display = "none"; return; }
+  if ($("#whyDecide").classList.contains("on") || $("#deck").classList.contains("on")){
+    $("#backBtn").style.display = "none"; return;
+  }
   const inScene = (S.mode === "stage" || S.mode === "ask" || S.mode === "ending");
   const on = $("#decide").classList.contains("on") || inScene ||
              $("#ask").classList.contains("on");
@@ -1483,6 +1486,7 @@ $("#archive").addEventListener("click", e=>{
   if (e.target.id === "arcClose" || e.target.id === "archive"){
     $("#archive").classList.remove("on");
     if (S.mode === "list") renderList();
+    else if (S.mode === "stage" || S.mode === "ask") $("#hint").style.display = "";
     syncBack();
   }
   if (e.target.closest("#b1thumb")) zoomIn();
