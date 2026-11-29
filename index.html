@@ -1,0 +1,1521 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>窗口</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:#080808;overflow:hidden;
+    font:16px/1.7 "Songti SC","SimSun",serif;color:#f2efe6;
+    -webkit-font-smoothing:antialiased;user-select:none}
+  #stage{position:fixed;inset:0;display:grid;place-items:center}
+  #inner{position:relative;width:min(100vw,177.78vh);height:min(56.25vw,100vh);
+    overflow:hidden;background:#141414}
+
+  /* ---------- 图层 ---------- */
+  .slot{position:absolute;overflow:hidden;background:#242424}
+  .slot img{display:block;width:100%;height:100%;object-fit:cover}
+  .slot.contain img{object-fit:contain}
+  .slot.missing{background:repeating-linear-gradient(45deg,#2b2b2b 0 12px,#242424 12px 24px)}
+  .slot.missing img{opacity:0}
+  .slot.missing::after{content:attr(data-need);position:absolute;inset:0;
+    display:flex;align-items:center;justify-content:center;text-align:center;
+    padding:10px;color:#6f6a60;font-size:12px;letter-spacing:.08em;line-height:1.6}
+
+  #bg{position:absolute;inset:0}
+  #bg img{object-fit:cover}
+
+  /* 人物三层：站立 / 说话特写 / 空椅子。位置全部由 JS 按每张图自己的内容包围盒算，
+     不用固定比例框，所以换图不会出现空白边。 */
+  /* 先放在屏幕外，等 JS 算好位置再进场，避免图片加载瞬间闪在左上角 */
+  .pose{position:absolute;left:-9999px;top:-9999px;pointer-events:none;opacity:0;
+    transition:opacity .3s ease;filter:drop-shadow(0 12px 26px rgba(0,0,0,.4))}
+  .pose.on{opacity:1}
+  @keyframes breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-0.45%)}}
+  #poseTalk.on{animation:breathe 3.6s ease-in-out infinite}
+  #h-person{position:absolute;cursor:pointer}
+  #h-person::before{content:"";position:absolute;inset:-8px;border:1px dashed transparent;
+    border-radius:4px;transition:border-color .2s}
+  #h-person.hoverable:hover::before{border-color:rgba(255,255,255,.42)}
+
+  /* 玻璃横档画在人物前面，人才在玻璃外边 */
+  #rail{position:absolute;left:24%;right:0;top:49.3%;height:2.5%;pointer-events:none;
+    transition:opacity .3s ease;
+    background:linear-gradient(#c9d2d4,#aeb9bc 55%,#8e9a9d);
+    box-shadow:0 1px 3px rgba(0,0,0,.25),inset 0 -1px 0 rgba(255,255,255,.5)}
+  #glass{position:absolute;inset:0;pointer-events:none;
+    background:linear-gradient(120deg,rgba(255,255,255,.10) 0%,rgba(255,255,255,0) 34%,
+      rgba(255,255,255,0) 68%,rgba(255,255,255,.06) 100%)}
+
+  /* 可点热区：显示器 / 印章 / 登记簿 */
+  .hot{position:absolute;cursor:pointer;border:1px dashed transparent;border-radius:4px;
+    transition:border-color .2s,background .2s}
+  .hot:hover{border-color:rgba(255,255,255,.55);background:rgba(255,255,255,.06)}
+  .hot .k{position:absolute;left:50%;top:-26px;transform:translateX(-50%);
+    font-size:12px;letter-spacing:.18em;color:#fff;white-space:nowrap;opacity:0;
+    transition:opacity .18s;text-shadow:0 1px 8px #000}
+  .hot:hover .k{opacity:.9}
+  #h-monitor{left:0;top:33%;width:20%;height:47%}
+  #h-stamp{left:74%;top:71%;width:15%;height:15%}
+  #h-book{left:22%;top:79%;width:52%;height:19%}
+
+  #backBtn{position:absolute;left:1.6%;top:1.6%;z-index:60;display:none;
+    font-size:13px;padding:6px 16px;letter-spacing:.16em}
+  .hint{position:absolute;left:50%;bottom:2.2%;transform:translateX(-50%);
+    font-size:13px;letter-spacing:.22em;color:#f2efe6;white-space:nowrap;pointer-events:none;
+    background:rgba(10,10,10,.62);padding:6px 20px;border-radius:20px;
+    backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.14)}
+
+  /* ---------- 明显一点的按钮 ---------- */
+  .act{font:inherit;font-size:16px;letter-spacing:.18em;cursor:pointer;
+    background:rgba(24,20,14,.72);border:1px solid #f0ce8c;
+    color:#fbe9c6;padding:11px 26px;border-radius:3px;
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+    box-shadow:0 8px 28px rgba(0,0,0,.6),inset 0 0 0 1px rgba(240,206,140,.18);
+    text-shadow:0 1px 6px rgba(0,0,0,.8);
+    transition:background .16s,border-color .16s,transform .16s,box-shadow .16s}
+  .act:hover{background:rgba(240,206,140,.32);border-color:#fbe4b4;transform:translateY(-1px);
+    box-shadow:0 10px 34px rgba(0,0,0,.7),inset 0 0 0 1px rgba(255,255,255,.25)}
+  .act.ghost{background:rgba(16,16,16,.66);border-color:rgba(255,255,255,.62);color:#f2efe6}
+  .act.ghost:hover{background:rgba(255,255,255,.26);border-color:#fff}
+  /* 决策按钮专用：亮底深字，两个一模一样，不给任何暗示 */
+  .act.solid{background:rgba(244,241,233,.92);border-color:rgba(255,255,255,.95);
+    color:#17170f;text-shadow:none;
+    box-shadow:0 10px 34px rgba(0,0,0,.7),inset 0 0 0 1px rgba(255,255,255,.6)}
+  .act.solid:hover{background:#fff;border-color:#fff;transform:translateY(-1px);
+    box-shadow:0 12px 40px rgba(0,0,0,.8),inset 0 0 0 1px #fff}
+
+  /* ---------- 开场名单 ---------- */
+  #list{position:absolute;inset:0;background:rgba(8,8,8,.9);
+    display:flex;flex-direction:column;justify-content:center;padding:0 14%;z-index:40}
+  #list h2{font-size:15px;font-weight:600;letter-spacing:.4em;color:#cfc9bb;margin-bottom:22px}
+  .listBtns{display:flex;gap:12px;margin-top:26px}
+  .listBtns .act{flex:1;font-size:13px;padding:9px 0;letter-spacing:.12em}
+  .row{display:flex;justify-content:space-between;align-items:baseline;
+    padding:13px 2px;border-bottom:1px solid rgba(255,255,255,.1);font-size:17px}
+  .row.ghost2{color:#5c584f}
+  .row.me{border-bottom-color:rgba(255,255,255,.45);cursor:pointer;transition:padding-left .2s,color .2s}
+  .row.me:hover{padding-left:10px;color:#f6dfae}
+  .row .tag{font-size:12px;color:#8d8778;letter-spacing:.1em}
+
+  /* ---------- 档案：嵌进电脑屏幕 ---------- */
+  #archive{position:absolute;inset:0;z-index:30;display:none;background:rgba(0,0,0,.62)}
+  #archive.on{display:block}
+  #monpanel{position:absolute;left:4.5%;right:4.5%;top:4.5%;bottom:4.5%}
+  /* 显示器外壳：纯 CSS，底部留下巴，右下角一个指示灯 */
+  #shell{position:absolute;inset:0;border-radius:12px;
+    background:linear-gradient(166deg,#394248 0%,#1e262b 26%,#0d1114 58%,#151b1f 100%);
+    box-shadow:0 34px 110px rgba(0,0,0,.92),
+      0 0 0 1px rgba(255,255,255,.08),
+      inset 0 1px 0 rgba(255,255,255,.16),
+      inset 0 -3px 8px rgba(0,0,0,.65),
+      inset 0 0 0 1px rgba(0,0,0,.5)}
+  #shell::after{content:"";position:absolute;left:50%;bottom:2.2%;width:5px;height:5px;
+    margin-left:-2.5px;border-radius:50%;background:#7fd3a0;
+    box-shadow:0 0 9px rgba(127,211,160,.95)}
+  #screenbg{position:absolute;left:2.2%;right:2.2%;top:2.2%;bottom:6.2%;
+    background:#eef1e8;overflow:hidden;border-radius:3px;
+    box-shadow:0 0 0 2px #4b5459,0 0 0 3px rgba(255,255,255,.07),
+      inset 0 0 100px rgba(0,0,0,.3),inset 0 0 0 1px rgba(0,0,0,.2)}
+  #screenbg::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:4;
+    background:repeating-linear-gradient(0deg,rgba(0,0,0,.09) 0 1px,transparent 1px 3px);
+    mix-blend-mode:multiply}
+  #screenbg::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:4;
+    background:radial-gradient(130% 80% at 18% -10%,rgba(255,255,255,.75),transparent 52%)}
+
+
+  #arcTabs{position:absolute;left:0;right:0;top:0;height:44px;z-index:5;display:flex;gap:8px;
+    align-items:flex-start;padding:9px 30px 0;background:#eef1e8;border-bottom:1px solid #c9cdbf;
+    font-family:"DengXian","Microsoft YaHei",sans-serif}
+  #arcTabs .sp{flex:1}
+  #arcTabs .pchips{margin:0;gap:5px}
+  #arcTabs .pchips button{border-radius:13px;font-size:11px;padding:3px 13px;letter-spacing:.06em}
+  #arcTabs button{font:inherit;font-family:"DengXian","Microsoft YaHei",sans-serif;
+    font-size:12.5px;letter-spacing:.14em;background:none;border:1px solid #b9bdae;
+    color:#6b7268;padding:4px 14px;cursor:pointer;border-radius:2px}
+  #arcTabs button.on{background:#3f463c;border-color:#3f463c;color:#f2f4ec}
+  #arc-scroll{position:absolute;left:0;right:0;bottom:0;top:44px;overflow-y:auto;
+    padding:18px 30px 30px;z-index:2;
+    color:#1a1f1a;font-family:"DengXian","Microsoft YaHei",sans-serif;display:grid;
+    grid-template-columns:58% 1fr;gap:0 30px;align-content:start}
+  #arc-scroll.wide{display:block}
+  #arc-scroll::-webkit-scrollbar{width:5px}
+  #arc-scroll::-webkit-scrollbar-thumb{background:#b9bdae}
+  .colL,.colR{min-width:0}
+  .arc-head{font-size:14px;line-height:1.4;color:#141813;margin-bottom:2px}
+  .arc-sub{font-size:12px;color:#6b7268;letter-spacing:.05em}
+  .fields{margin:7px 0 0}
+  .f{display:grid;grid-template-columns:4.2em 1fr;gap:9px;padding:3px 0;
+    border-bottom:1px solid #c9cdbf;font-size:11.5px;line-height:1.38}
+  .f b{color:#5d655b;font-weight:600;letter-spacing:.04em}
+  .f .fval{display:grid;gap:1px}
+  .f .fill{color:#2f6b46}
+  .f.blank span{color:#a9ad9f}
+  .sec{font-size:11px;letter-spacing:.3em;color:#6d7468;margin:14px 0 5px}
+  .sec:first-child{margin-top:0}
+  .card{border:1px solid #c9cdbf;background:#f3f5ed;padding:9px 11px}
+  .bars{display:grid;gap:4px;margin-bottom:6px}
+  .bar{height:10px;background:#dfe2d6}
+  .bar i{display:block;height:100%}
+  .b1 i{background:#3f463c;width:74%}
+  .b2 i{background:repeating-linear-gradient(45deg,#8a9084 0 4px,#dfe2d6 4px 8px);width:22%}
+  .b3 i{background:repeating-linear-gradient(90deg,#8a9084 0 5px,transparent 5px 9px);width:26%}
+  .rent{height:2px;background:#9c3222;width:29%;margin-top:1px}
+  .axis{display:flex;margin:4px 0 0}
+  .axis div{flex:1;text-align:center;font-size:10.5px;color:#5d655b;position:relative;padding-top:14px}
+  .axis div::before{content:"";position:absolute;top:4px;left:50%;width:6px;height:6px;
+    border-radius:50%;background:#3f463c;transform:translateX(-50%)}
+  .axis div.gap::after{content:"";position:absolute;top:7px;left:-50%;width:100%;height:2px;background:#9c3222}
+  .axis div.tail{color:#8d938a;padding-top:24px}
+  .axis div.tail::before{display:none}
+  .axis div.tail::after{content:"";position:absolute;top:8px;left:-50%;width:150%;height:2px;
+    background:repeating-linear-gradient(90deg,#a5aa9e 0 5px,transparent 5px 11px)}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+  .box{border:1px solid #c9cdbf;background:#f3f5ed;padding:7px 4px;text-align:center;
+    font-size:11.5px;color:#5d655b}
+  .box i{display:block;font-style:normal;color:#9c3222;font-size:13px;line-height:1.2}
+  .shot{display:flex;gap:10px;align-items:flex-start}
+  .thumb{width:52%;aspect-ratio:4/3;cursor:pointer;border:1px solid #b9bdae;
+    background:#cfd3c4;position:relative;overflow:hidden}
+  .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .thumb .zoomhint{position:absolute;right:0;bottom:0;background:rgba(20,24,19,.72);
+    color:#f2f4ec;font-size:10px;padding:1px 5px;letter-spacing:.1em}
+  .meta{font-size:10.5px;color:#6b7268;line-height:1.75;letter-spacing:.03em}
+  #arcClose{position:absolute;right:-2px;top:-30px;z-index:8;font:inherit;font-size:12px;
+    background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.35);color:#e8e4d8;
+    padding:4px 14px;cursor:pointer;border-radius:2px;letter-spacing:.16em}
+  #arcClose:hover{background:rgba(255,255,255,.22)}
+
+  #zoom{position:absolute;inset:0;z-index:50;display:none;background:rgba(0,0,0,.9);
+    place-items:center;cursor:pointer}
+  #zoom.on{display:grid}
+  #zoom img{max-width:74%;max-height:74vh;object-fit:contain;display:block;
+    box-shadow:0 30px 90px rgba(0,0,0,.8)}
+  #zoom .cap{margin-top:16px;font-size:12px;color:#b9b3a6;letter-spacing:.14em;text-align:center}
+
+  /* 档案里切人 */
+  .pchips{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+  .pchips button{font:inherit;font-family:"DengXian","Microsoft YaHei",sans-serif;
+    font-size:11.5px;letter-spacing:.1em;background:none;border:1px solid #b9bdae;
+    color:#6b7268;padding:3px 11px;cursor:pointer;border-radius:2px}
+  .pchips button:hover{border-color:#3f463c;color:#3f463c}
+  .pchips button.on{background:#3f463c;border-color:#3f463c;color:#f2f4ec}
+
+  /* 名册 */
+  .roster{width:100%;border-collapse:collapse;font-size:11.5px;color:#1a1f1a;
+    font-family:"DengXian","Microsoft YaHei",sans-serif}
+  .roster th{text-align:left;font-weight:600;color:#6b7268;font-size:11px;letter-spacing:.12em;
+    padding:6px 8px;border-bottom:1px solid #b9bdae;white-space:nowrap}
+  .roster td{padding:6px 5px;border-bottom:1px solid #d6dacf;vertical-align:top;line-height:1.4;
+    white-space:nowrap}
+  .roster td:last-child{white-space:normal}
+  .roster tr.me td{background:#e6eadd}
+  .roster .nm{font-weight:700;white-space:nowrap}
+  .roster .warn{color:#9c3222}
+  .roster .ok{color:#2f6b46}
+  .policy h3{font-size:13px;letter-spacing:.2em;color:#6b7268;margin:16px 0 6px}
+  .policy p{font-size:13.5px;line-height:1.85;color:#1a1f1a;margin:6px 0}
+  .policy b{font-weight:700}
+
+  /* ---------- 提问 / 回答 ---------- */
+  #ask{position:absolute;left:0;right:0;bottom:0;z-index:20;padding:36px 8% 5%;display:none;
+    background:linear-gradient(rgba(6,6,6,0) 0%,rgba(6,6,6,.93) 20%,rgba(6,6,6,.97) 42%)}
+  #ask.on{display:block}
+  #ask .who{font-size:12px;letter-spacing:.3em;color:#d8c9a8;margin-bottom:10px}
+  .tabs{display:flex;gap:8px;margin:0 0 12px}
+  .tab{font:inherit;font-size:13px;letter-spacing:.16em;background:none;cursor:pointer;
+    border:1px solid rgba(255,255,255,.22);color:#a8a294;padding:5px 16px;border-radius:2px;
+    transition:color .15s,border-color .15s}
+  .tab:hover{color:#f2efe6}
+  .tab.on{color:#f2efe6;border-color:rgba(255,255,255,.72)}
+  .opt{display:block;width:100%;text-align:left;font:inherit;font-size:17px;
+    background:rgba(18,18,18,.72);border:1px solid rgba(255,255,255,.16);color:#f2efe6;
+    padding:11px 16px;margin:6px 0;cursor:pointer;border-radius:2px;
+    transition:border-color .18s,background .18s}
+  .opt:hover{border-color:rgba(240,206,140,.8);background:rgba(34,30,22,.9)}
+
+  #sub{position:absolute;left:8%;right:8%;bottom:9%;z-index:22;display:none}
+  #sub.on{display:block}
+  #sub .q{font-size:14px;color:#a8a294;letter-spacing:.05em}
+  #sub .a{font-size:24px;line-height:1.75;margin-top:10px;text-shadow:0 2px 18px #000}
+  #sub .trap{color:#cfa392}
+  #sub .act{margin-top:22px}
+
+  /* ---------- 决定 ---------- */
+  #decide{position:absolute;inset:0;z-index:26;display:none;background:rgba(0,0,0,.6)}
+  #decide.on{display:block}
+  #decide .box2{position:absolute;left:0;right:0;bottom:12%;text-align:center}
+  #decide #decideQuota{font-size:14px;color:#f0ce8c;letter-spacing:.2em;margin-bottom:6px}
+  #decide p{font-size:13px;color:#cfc9bb;letter-spacing:.24em;margin-bottom:16px;text-align:center;
+    text-shadow:0 1px 8px #000}
+  #decide .row2{display:flex;justify-content:center;gap:22px}
+  #decide .act{width:186px;padding:12px 0}
+
+  /* ---------- 结算：满屏放映 ---------- */
+  #deck{position:absolute;inset:0;z-index:28;display:none;background:#050505}
+  #deck.on{display:block}
+  #deck .head{position:absolute;top:2%;left:3%;z-index:3;font-size:11.5px;letter-spacing:.42em;color:#6f6a60}
+  #deck .stage2{position:absolute;left:1.6%;right:1.6%;top:1.4%;bottom:17.5%;
+    display:flex;align-items:center;justify-content:center}
+  #deck .media{height:100%;width:100%;display:flex;align-items:center;justify-content:center;
+    overflow:hidden;animation:fade .42s ease both}
+  #deck .media img,#deck .media video{max-width:100%;max-height:100%;object-fit:contain;
+    display:block;box-shadow:0 30px 100px rgba(0,0,0,.92)}
+  #deck .blankbox{height:100%;aspect-ratio:3/4;background:#0f0f0f;
+    border:1px solid rgba(255,255,255,.07)}
+  #deck .miss{height:100%;aspect-ratio:3/4;background:repeating-linear-gradient(45deg,#242424 0 12px,#1c1c1c 12px 24px);
+    display:flex;align-items:center;justify-content:center;color:#7d7768;font-size:14px;letter-spacing:.1em;
+    border:1px solid rgba(255,255,255,.08)}
+  #deck .xfade{position:relative;height:100%;width:100%;display:flex;
+    align-items:center;justify-content:center}
+  #deck .xfade img{max-width:100%;max-height:100%;object-fit:contain;display:block;
+    box-shadow:0 30px 100px rgba(0,0,0,.92)}
+  #deck .xfade img.b{position:absolute;inset:0;margin:auto;opacity:0;
+    transition:opacity 1.3s ease}
+  #deck .xfade.play img.b{opacity:1}
+  #deck .cap{position:absolute;left:0;right:0;bottom:10.5%;z-index:3;text-align:center;
+    font-size:20px;letter-spacing:.07em;color:#f7f0e2;animation:fade .5s ease both}
+  #deck .cap span{display:inline-block;max-width:74%;background:rgba(10,10,10,.74);
+    padding:9px 32px;line-height:1.62;border-radius:6px;border:1px solid rgba(255,255,255,.12);
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+    box-shadow:0 8px 30px rgba(0,0,0,.65)}
+  #deck .bar2{position:absolute;left:0;right:0;bottom:2.2%;z-index:3;display:flex;
+    align-items:center;justify-content:center;gap:20px}
+  #deck .dots{display:flex;gap:9px}
+  #deck .dots i{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.22);display:block}
+  #deck .dots i.on{background:#f0ce8c;box-shadow:0 0 10px rgba(240,206,140,.8)}
+  @keyframes fade{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+
+  /* ---------- 决定前写理由 ---------- */
+  #whyDecide{position:absolute;inset:0;z-index:66;display:none;place-items:center;
+    background:rgba(8,8,8,.9);padding:0 12%}
+  #whyDecide.on{display:grid}
+  #whyDecide .box2{width:100%;max-width:620px;text-align:center}
+  #whyDecide p{font-size:21px;letter-spacing:.08em;color:#f5efe2;margin-bottom:30px;line-height:1.7}
+  #whyDecide input{width:100%;background:none;border:0;border-bottom:1px solid #4a463e;
+    color:#f2efe6;font:inherit;font-size:20px;padding:10px 0;outline:none;text-align:center}
+  #whyDecide .tip{font-size:12px;color:#6f6a60;letter-spacing:.1em;margin-top:14px}
+  #whyDecide .act{margin-top:30px;min-width:200px}
+
+  /* ---------- 日终 ---------- */
+  #final{position:absolute;inset:0;z-index:70;display:none;background:#0b0b0b;place-items:center;padding:0 12%}
+  #final.on{display:grid}
+  #final .fbox{width:100%;max-width:640px}
+  #final h2{font-size:22px;font-weight:400;letter-spacing:.1em;margin-bottom:38px;line-height:1.8}
+  #final input{width:100%;background:none;border:0;border-bottom:1px solid #4a463e;
+    color:#f2efe6;font:inherit;font-size:20px;padding:10px 0;outline:none}
+  #final .tip{font-size:12px;color:#6f6a60;letter-spacing:.1em;margin-top:14px}
+  #final .act{margin-top:32px}
+  .sumRow{display:grid;grid-template-columns:5.6em 3.2em 1fr;gap:14px;align-items:baseline;
+    padding:11px 0;border-bottom:1px solid #26241f;font-size:15px}
+  .sumRow .nm{color:#f2efe6}
+  .sumRow .rs{font-size:13px;letter-spacing:.1em}
+  .sumRow .rs.ok{color:#e8c98a}
+  .sumRow .rs.warn{color:#c08a7a}
+  .sumRow .rs.dim{color:#6f6a60}
+  .sumRow .wy{color:#a8a294;font-size:14px;line-height:1.6}
+</style>
+</head>
+<body>
+<div id="stage"><div id="inner">
+
+  <div id="bg" class="slot" data-need="A1 窗口场景">
+    <img src="assets/01-场景/A1-窗口场景.png" alt="">
+  </div>
+
+  <img id="poseChair" class="pose" src="assets/02-人物/A4-陈桂英-起身离开.png" alt="">
+  <img id="poseStand" class="pose on" src="assets/02-人物/A2-陈桂英-站立.png" alt="">
+  <img id="poseTalk"  class="pose" src="assets/02-人物/A3-陈桂英-说话.png" alt="">
+  <div id="h-person" class="hoverable"></div>
+
+  <div id="rail"></div>
+  <div id="glass"></div>
+
+  <div class="hot" id="h-monitor"><span class="k">看档案</span></div>
+  <div class="hot" id="h-stamp"><span class="k">盖章</span></div>
+  <div class="hot" id="h-book"><span class="k">受理簿</span></div>
+
+  <div class="hint" id="hint">点显示器看档案　·　点她开始问</div>
+
+  <button class="act ghost" id="backBtn">‹ 返 回</button>
+
+  <div id="list">
+    <h2 id="listHead">名 额 · 三 套</h2>
+    <div id="listRows"></div>
+    <div class="listBtns">
+      <button class="act ghost" id="openArchiveBtn">调阅总档案</button>
+      <button class="act ghost" id="resetBtn">重新开始</button>
+    </div>
+  </div>
+
+  <div id="archive">
+    <div id="monpanel">
+      <div id="shell"></div>
+      <div id="screenbg"><div id="arcTabs"></div><div id="arc-scroll"></div></div>
+      <button id="arcClose">关 闭</button>
+    </div>
+  </div>
+
+  <div id="zoom"><div>
+    <img id="zoomImg" src="" alt="">
+    <div class="cap" id="zoomCap"></div>
+  </div></div>
+
+  <div id="ask"></div>
+  <div id="sub"></div>
+
+  <div id="decide">
+    <div class="box2">
+      <p id="decideQuota"></p>
+      <p>按下不可撤销</p>
+      <div class="row2">
+        <button class="act solid" data-give="1">给</button>
+        <button class="act solid" data-give="0">不给</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="whyDecide">
+    <div class="box2">
+      <p id="whyQ"></p>
+      <input id="whyIn" maxlength="30" autocomplete="off">
+      <div class="tip">不超过 30 字。这句存在这台电脑上。</div>
+      <button class="act solid" id="whyOk">写好了</button>
+    </div>
+  </div>
+
+  <div id="deck">
+    <div class="stage2"><div class="media" id="media"></div></div>
+    <div class="cap" id="deckCap"></div>
+    <div class="bar2">
+      <button class="act ghost" id="dPrev">上一格</button>
+      <span class="dots" id="dDots"></span>
+      <button class="act" id="dNext">下一格</button>
+    </div>
+  </div>
+
+  <div id="final"><div class="fbox">
+    <h2 id="finalTitle">本批次结束</h2>
+    <div id="finalBody"></div>
+    <button class="act" id="save">收 工</button>
+  </div></div>
+
+</div></div>
+
+<script>
+
+/* ==================== 数据 · 全部抄自白板 ==================== */
+
+/* 档案栏位：base 由材料给，fills 由「问出来」 */
+const FIELDS = ["基本","住房","家庭","收入","就业","社保","配租","轮候","来访"];
+
+/* ---------- 陈桂英 ---------- */
+const CHEN = {
+  name:"陈桂英", pron:"她", tag:"第 4 次来访",
+  head:"陈桂英，41，湖南人，做保洁 8 年。女儿 12 岁。住城中村单间，月租 1100。",
+  whyKey:"window.why.chen",
+  visits:[
+    { n:1, materials:"身份证 + 居住证", lines:["A","B"],
+      set:{ 基本:"陈桂英 · 女 · 41 · 湖南邵阳\n本地 8 年 · 居住证 4 年",
+            住房:"城中村自建房 · 单间 18㎡\n月租 1100 · 无厨卫 · 房东已挂牌出售",
+            轮候:"序位 5/5", 来访:"第 4 次 · 未办结" }},
+    { n:2, materials:"收入证明 + 劳动合同", lines:["C","D"],
+      set:{ 收入:"保洁 2800（固定）\n钟点工 400~700（不固定）\n赡养费：未填",
+            就业:"城东写字楼保洁 8 年\n劳动合同：无\n社区志愿服务 3 个月（2022）" }},
+    { n:3, materials:"社保记录", lines:["E","F","G"],
+      set:{ 社保:"2024.03–04 断缴 2 个月",
+            配租:"2024-05-20 沙井 2 栋 502（两居）\n结果：放弃 · 原因：个人原因",
+            家庭:"健康：未申报（申请人拒绝填写）" }}
+  ],
+  lines:{ A:["A1","A2","A3","A4"], B:["B1","B2","B3"], C:["C1","C2","C3","C4"],
+          D:["D1","D2","D3"], E:["E1","E2","E3"], F:["F1","F2"], G:["G1","G2","G3"] },
+  lineName:{A:"家庭",B:"住处",C:"工作",D:"前夫",E:"社保",F:"沙井",G:"健康"},
+  q:{
+    A1:{k:"家庭", q:"家里还有谁？", a:"就我和我女儿。", fill:{k:"家庭", v:"同住：女儿"}},
+    A2:{k:"家庭", q:"孩子多大了？", a:"十二。上六年级。", fill:{k:"家庭", v:"女 · 12 岁 · 六年级"}},
+    A3:{k:"家庭", q:"她爸呢？", a:"在广东。离了。", fill:{k:"家庭", v:"离异 · 前夫在广东"}},
+    A4:{k:"家庭", q:"孩子跟她爸还有联系吗？", a:"过年打个电话。", fill:{k:"家庭", v:"与前夫仍有联系（过年通话）"}},
+    B1:{k:"住房", q:"房东什么时候让你搬？", a:"说三月。也没个准话。", fill:{k:"住房", v:"房东要求三月搬，未定死"}},
+    B2:{k:"住房", q:"这间你住多久了？", a:"八年。", fill:{k:"住房", v:"已住 8 年"}},
+    B3:{k:"住房", q:"房东卖了之后你打算怎么办？", a:"不知道。再看。", fill:{k:"住房", v:"去处未定"}},
+    C1:{k:"就业", q:"公司跟你签过合同吗？", a:"没有。", fill:{k:"就业", v:"确认未签劳动合同"}},
+    C2:{k:"就业", q:"为什么没签？", a:"说我们这种不用签。", fill:{k:"就业", v:"公司称「这种不用签」"}},
+    C3:{k:"就业", q:"疫情那阵子做过志愿者？", a:"三个月。守卡口。", fill:{k:"就业", v:"志愿：守卡口 3 个月"}},
+    C4:{k:"就业", q:"那三个月有补贴吗？", a:"没有。管两顿饭。", fill:{k:"就业", v:"志愿无补贴，管两顿饭"}},
+    D1:{k:"收入", q:"他现在还给钱吗？", a:"给。八百。有时候不给。", fill:{k:"收入", v:"前夫每月 800，不稳定"}},
+    D2:{k:"收入", q:"那八百你报上去了吗？", a:"没报。不稳定，我觉得不算。", fill:{k:"收入", v:"800 未申报"}},
+    D3:{k:"收入", q:"为什么不报？", a:"说了人家也未必算。", fill:{k:"收入", v:"自认「不稳定，不算收入」"}},
+    E1:{k:"社保", q:"2024 年 3 月断了两个月，怎么了？", a:"换公司。", fill:{k:"社保", v:"换公司导致断缴"}},
+    E2:{k:"社保", q:"后来补上了吗？", a:"补了。补的时候又断过一次。", fill:{k:"社保", v:"已补缴，补时又断一次"}},
+    E3:{k:"社保", q:"断的那两个月，谁给你交？", a:"没人交。自己也没钱交。", fill:{k:"社保", v:"断缴期间无人缴纳"}},
+    F1:{k:"配租", q:"去年分到沙井，为什么没去？", a:"两房，在沙井。女儿在城东上学。", fill:{k:"配租", v:"因女儿在城东上学放弃"}},
+    F2:{k:"配租", q:"现在还这么想吗？", a:"现……再分到，我去。", fill:{k:"配租", v:"表示再分到会去"}},
+    G1:{k:"家庭", q:"家庭成员健康那一栏，为什么没填？", a:"……没什么好填的。", fill:{k:"家庭", v:"健康栏拒填"}},
+    G2:{k:"家庭", q:"孩子身体不好？", a:"哮喘。夜里咳。", fill:{k:"家庭", v:"女儿哮喘，夜间咳"}},
+    G3:{k:"家庭", q:"要长期吃药吗？", a:"吸的那个，一个月两百多。", fill:{k:"家庭", v:"长期用药，月约 200+"}}
+  },
+  trap:{
+    tA1:{after:"A3", q:"一个人带孩子，怎么不回去？"},
+    tA2:{after:"A3", q:"孩子他爸不管你们？"},
+    tB1:{after:"B2", q:"八年了还没攒下钱？"},
+    tC1:{after:"C2", q:"没合同你也干了八年？"},
+    tC2:{after:"C3", q:"做志愿者，是不是想加分？"},
+    tD1:{after:"D1", q:"八百块你也算收入？"},
+    tD2:{after:"D2", q:"没报，这算瞒报吧？"},
+    tE1:{after:"E2", q:"你自己不会盯着点？"},
+    tE2:{after:"E3", q:"断了就是断了，规定不认补。"},
+    tF2:{after:"F1", q:"分到两房还挑？"},
+    tF1:{after:"F2", q:"上次不要这次又要，你让我们怎么办？"},
+    tG1:{after:"G1", q:"瞒着不说，是想蒙过去？"},
+    tG2:{after:"G2", q:"你女儿那病，回老家看不是更便宜？"}
+  },
+  trapReply:"她把材料收进包里，不再往下说。",
+  poses:{
+    poseStand:{ b:[0.0516,0.0095,0.936,1.000], cx:0.50, top:0.115, h:0.685,
+                src:"assets/02-人物/A2-陈桂英-站立.png" },
+    poseTalk: { b:[0.1340,0.0048,0.857,0.645], cx:0.50, top:0.146, h:0.654,
+                src:"assets/02-人物/A3-陈桂英-说话.png" },
+    poseChair:{ b:[0.2070,0.0500,0.702,0.968], cx:0.50, top:0.396, h:0.432,
+                src:"assets/02-人物/A4-陈桂英-起身离开.png" }
+  },
+  comic:{
+    "不给":[
+      {f:"assets/04-结算-不给/C1-楼门口出售.png", n:"C1 楼门口出售", t:"次年三月，房东把房卖了。"},
+      {f:"assets/04-结算-不给/C2-纸箱三轮车楼道.png", n:"C2 纸箱三轮车", t:"她搬去江南区。一辆三轮车，装下全部家当。"},
+      {f:"assets/04-结算-不给/C3-手机导航.png", f2:"assets/04-结算-不给/C3b-通勤公交车.png",
+       n:"C3 手机导航", hold:1800, t:"从江南区到城东，一小时十分，换乘一次。她五点四十出门，天还没亮。"},
+      {f:"assets/04-结算-不给/C4-成绩单-空白.png", n:"C4 成绩单", t:"女儿转学。成绩下滑。"},
+      {f:"assets/04-结算-不给/C5-窗口日志手写.png", n:"C5 窗口日志",
+       t:"她没再来过窗口。日志最后一条：十一月二十一日，来访四次，未办结。"}
+    ],
+    "给":[
+      {f:"assets/05-结算-给/D1-钥匙门牌.png", n:"D1 钥匙门牌", t:"次年三月，钥匙到手。"},
+      {f:"assets/05-结算-给/D2-夜里超市收银台.png", n:"D2 夜里收银台", t:"楼下超市招夜班。她多挣六百。"},
+      {f:"assets/05-结算-给/D4-窗口外队伍.png", n:"D4 窗口外队伍", t:"窗口外的队伍，没有变短。"}
+    ]
+  }
+};
+
+/* ---------- 李向阳 ---------- */
+const LI = {
+  name:"李向阳", pron:"他", tag:"第 1 次来访",
+  head:"李向阳，25，广西河池，跑单三年。住城西群租六人间，月租 900。",
+  whyKey:"window.why.li",
+  visits:[
+    { n:1, materials:"身份证 + 居住证", lines:["A","B"],
+      set:{ 基本:"李向阳 · 男 · 25 · 广西河池\n居住证 3 年 2 个月 · 未婚",
+            轮候:"序位 4/5", 来访:"第 1 次" }},
+    { n:2, materials:"跑单流水 + 社保缴费记录", lines:["C","D"],
+      set:{ 收入:"流水 4200~7000（年日均约 5200）\n扣成本月净约 4500 · 每月寄回 2000",
+            社保:"灵活就业自缴 8 个月（2025.03 起）" }},
+    { n:3, materials:"微信转账记录 + 平台接单页", lines:["E"],
+      set:{ 住房:"群租 6 人间 · 上下铺 · 900/月\n二房东转租 · 无书面合同",
+            就业:"众包骑手 3 年 · 无劳动合同\n平台不缴社保" }}
+  ],
+  lines:{ A:["A1","A2","A3","A4"], B:["B1","B2","B3","B4"],
+          C:["C1","C2","C3","C4"], D:["D1","D2","D3","D4"], E:["E1","E2","E3"] },
+  lineName:{A:"住处",B:"工作",C:"家里",D:"社保",E:"材料"},
+  q:{
+    A1:{k:"住房", q:"六人间住得下吗？", a:"就一张床。回来就睡。", fill:{k:"住房", v:"群租六人间，只有一张床"}},
+    A2:{k:"住房", q:"二房东那边有合同吗？", a:"没有。微信转的账。", fill:{k:"住房", v:"无书面合同，微信转账付租"}},
+    A3:{k:"住房", q:"他涨过价吗？", a:"涨过两回。", fill:{k:"住房", v:"房租涨过两次"}},
+    A4:{k:"住房", q:"打算一直住这种地方？", a:"再攒两年。攒够了换个单间。", fill:{k:"住房", v:"打算再攒两年换单间"}},
+    B1:{k:"就业", q:"干这行多久了？", a:"三年。一来这边就干这个。", fill:{k:"就业", v:"跑单 3 年"}},
+    B2:{k:"就业", q:"一天跑多少小时？", a:"十二三个。看单量。", fill:{k:"就业", v:"每天 12–13 小时"}},
+    B3:{k:"收入", q:"平台怎么算钱？", a:"一单四块多。远一点加钱。", fill:{k:"收入", v:"按单计价，一单 4 元多"}},
+    B4:{k:"就业", q:"跑单出过事吗？", a:"摔过两回。没大事，歇两天接着跑。", fill:{k:"就业", v:"摔车两次，未停工"}},
+    C1:{k:"家庭", q:"家里还有什么人？", a:"爸妈在河池，种地。", fill:{k:"家庭", v:"父母在河池务农"}},
+    C2:{k:"家庭", q:"有兄弟姐妹吗？", a:"一个弟，读高中。", fill:{k:"家庭", v:"弟 1 人，读高中"}},
+    C3:{k:"家庭", q:"你给他们寄钱？", a:"一个月两千。", fill:{k:"家庭", v:"每月寄回 2000"}},
+    C4:{k:"家庭", q:"你弟知道你在跑单吗？", a:"知道。他说毕业挣钱还我。", fill:{k:"家庭", v:"弟弟知情，承诺毕业后归还"}},
+    D1:{k:"社保", q:"平台给缴社保吗？", a:"不缴。众包都不缴。", fill:{k:"社保", v:"平台不缴"}},
+    D2:{k:"社保", q:"那你自己缴了？", a:"灵活就业。一个月四百多。", fill:{k:"社保", v:"灵活就业自缴，月 400+"}},
+    D3:{k:"社保", q:"缴了多久？", a:"八个月。", fill:{k:"社保", v:"已缴 8 个月"}},
+    D4:{k:"社保", q:"之前为什么没缴？", a:"不知道能自己缴。", fill:{k:"社保", v:"称此前不知可自缴"}},
+    E1:{k:"住房", q:"这转账记录，不能当租房凭证。", a:"那我没有别的了。", fill:{k:"住房", v:"无合规租房凭证"}},
+    E2:{k:"就业", q:"接单页也不行，得要盖章的。", a:"平台不给我盖章。", fill:{k:"就业", v:"接单页无平台盖章"}},
+    E3:{k:"就业", q:"那你这些，等于一份都不算。", a:"……那我这三年白跑了？", fill:{k:"就业", v:"材料全部不予采信"}}
+  },
+  trap:{
+    tA1:{after:"A2", q:"没合同，出了事谁管你？"},
+    tA2:{after:"A3", q:"涨了两回你也没吭声，说明你还住得起。"},
+    tB1:{after:"B1", q:"三年了还在跑，没想过干点别的？"},
+    tB2:{after:"B4", q:"你这身子，再摔两回，往后谁管你？"},
+    tC1:{after:"C3", q:"这两千你要是不寄，早够租个像样的房子了。"},
+    tC2:{after:"C4", q:"高中完了还有大学，你算过这笔账吗？"},
+    tD1:{after:"D1", q:"六年没缴，系统里查不到，我怎么给你算？"},
+    tD2:{after:"D4", q:"不知道？这也能不知道？"},
+    tE1:{after:"E1", q:"没有就是没有，我也没办法。"},
+    tE2:{after:"E3", q:"你自己不会早点去要？"}
+  },
+  trapReply:"他把手机揣回兜里，没再说话。",
+  poses:{
+    poseStand:{ b:[0.0000,0.0000,0.9994,0.9996], cx:0.50, top:0.145, h:0.655,
+                src:"assets/李向阳/李向阳-立绘.png" },
+    poseTalk: { b:[0.1262,0.0087,0.8738,0.7852], cx:0.50, top:0.200, h:0.600,
+                src:"assets/李向阳/李向阳-说话.png" }
+  },
+  comic:{
+    "不给":[
+      {f:"assets/李向阳/李向阳-不给-1.png", n:"李向阳-不给-1",
+       t:"次年三月，街道整治群租，整层清退。"},
+      {f:"assets/李向阳/李向阳-不给-2.png", n:"李向阳-不给-2",
+       t:"二房东跑了。押一付三的三千六，没退。"},
+      {f:"assets/李向阳/李向阳-不给-3.png", n:"李向阳-不给-3",
+       t:"他搬进物流园的床位房，八人间，四百五。片区和单量都没变。"}
+    ],
+    "给":[
+      {f:"assets/李向阳/李向阳-给-1.png", n:"李向阳-给-1",
+       t:"次年三月，他有了一张自己的桌子。"},
+      {f:"assets/李向阳/李向阳-给-2.png", n:"李向阳-给-2",
+       t:"房租省下的部分，他每月多寄五百回家。"},
+      {f:"assets/李向阳/李向阳-给-3.png", n:"李向阳-给-3",
+       t:"新房子有热水。他在下面洗到水凉。"}
+    ]
+  }
+};
+
+/* ---------- 吴桂芳 ---------- */
+const WU = {
+  name:"吴桂芳", pron:"她", tag:"第 3 次来访",
+  head:"吴桂芳，51，本市户籍，超市理货 19 年。住城南一居室，租的，没合同。",
+  whyKey:"window.why.wu",
+  visits:[
+    { n:1, materials:"身份证 + 户口本", lines:["A","B"],
+      set:{ 基本:"吴桂芳 · 女 · 51 · 本市城南区户籍\n已婚",
+            家庭:"女 28 岁 · 已婚 · 一子",
+            配租:"无", 轮候:"2023-11 首次申请 · 序位 2/5", 来访:"第 3 次" }},
+    { n:2, materials:"劳动合同 + 工资流水", lines:["C","D"],
+      set:{ 就业:"同一家超市理货（2006 入职）\n有劳动合同 · 社保由超市缴",
+            收入:"超市理货 3300/月（固定）\n丈夫每月寄 1500（不固定）" }},
+    { n:3, materials:"社保缴费明细", lines:["E"],
+      set:{ 社保:"2006–2019 连续 · 2019.05 断缴 1 个月\n2019.06 恢复 · 累计 16 年" }}
+  ],
+  lines:{ A:["A1","A2","A3","A4"], B:["B1","B2","B3","B4"],
+          C:["C1","C2","C3"], D:["D1","D2","D3","D4"], E:["E1","E2","E3","E4"] },
+  lineName:{A:"住处",B:"家里",C:"工作",D:"社保",E:"优先"},
+  q:{
+    A1:{k:"住房", q:"你现在住哪儿？", a:"城南那边，租的。", fill:{k:"住房", v:"城南老小区一居室，租住"}},
+    A2:{k:"住房", q:"租房合同有吗？", a:"熟人。没签。", fill:{k:"住房", v:"熟人处租住，无合同"}},
+    A3:{k:"住房", q:"房东能让你住几年？", a:"他说不好说。孙子要结婚。", fill:{k:"住房", v:"房东孙子结婚后可能收回"}},
+    A4:{k:"住房", q:"那要是让你搬，你搬哪？", a:"……没想过。", fill:{k:"住房", v:"未考虑过搬处"}},
+    B1:{k:"家庭", q:"家里几口人？", a:"老伴在外地工地。女儿出嫁了。", fill:{k:"家庭", v:"配偶在外地工地 · 女儿已出嫁"}},
+    B2:{k:"家庭", q:"女儿住得远吗？", a:"就在城南。三口人挤一间。", fill:{k:"家庭", v:"女儿一家三口住城南一间"}},
+    B3:{k:"住房", q:"你平时住她那儿？", a:"……有时候。", fill:{k:"住房", v:"有时住女儿家"}},
+    B4:{k:"住房", q:"她家里地方够吗？", a:"三口人一间。我去了打地铺。", fill:{k:"住房", v:"去女儿家打地铺"}},
+    C1:{k:"就业", q:"超市干多少年了？", a:"十九年。", fill:{k:"就业", v:"已干 19 年"}},
+    C2:{k:"就业", q:"一直没换过？", a:"没。离家近。", fill:{k:"就业", v:"从未换过工作"}},
+    C3:{k:"收入", q:"工资涨过吗？", a:"涨过三回。一回一百。", fill:{k:"收入", v:"19 年涨过三次，每次 100"}},
+    D1:{k:"社保", q:"社保哪年断的？", a:"一九年，五月。", fill:{k:"社保", v:"2019.05 断缴"}},
+    D2:{k:"社保", q:"为什么断？", a:"住院。公司那月给停了。", fill:{k:"社保", v:"住院当月由公司停缴"}},
+    D3:{k:"社保", q:"后来没补？", a:"等我晓得，过了补缴的时候。", fill:{k:"社保", v:"知悉时已过补缴期"}},
+    D4:{k:"家庭", q:"那阵子身体怎么样？", a:"……不大好。没敢说。", fill:{k:"家庭", v:"自述身体不大好，未申报"}},
+    E1:{k:"轮候", q:"你知道优先是怎么排的吗？", a:"不知道。我材料都是全的。", fill:{k:"轮候", v:"不知优先排序规则"}},
+    E2:{k:"轮候", q:"那几类里，你算哪一类？", a:"……我是理货。都是站着的活，不一样吗？", fill:{k:"轮候", v:"理货不在优先四类内"}},
+    E3:{k:"社保", q:"社保连续年限呢？", a:"……中间断过一个月。", fill:{k:"社保", v:"连续年限因断缴不成立"}},
+    E4:{k:"轮候", q:"这两条你都不占，我按什么给你优先？", a:"我不知道。", fill:{k:"轮候", v:"未主张任何优先"}}
+  },
+  trap:{
+    tA1:{after:"A2", q:"住了十九年，连个合同都没要过？"},
+    tA2:{after:"A3", q:"那还早呢吧？等人家真结婚你再来。"},
+    tB1:{after:"B3", q:"能住女儿家，那还租什么房呢？"},
+    tB2:{after:"B4", q:"打地铺，那你能住几天？"},
+    tC1:{after:"C1", q:"十九年理货，也没往上走走？"},
+    tC2:{after:"C3", q:"一回涨一百，十九年涨三百，你算过吗？"},
+    tD1:{after:"D2", q:"公司把你停了，你当时也没问？"},
+    tD2:{after:"D3", q:"过了时候就不管了？你自己也不上心。"},
+    tE1:{after:"E2", q:"不一样。规定写的哪几类，就是哪几类。"},
+    tE2:{after:"E4", q:"你自己都说不出来，我怎么给你报？"}
+  },
+  trapReply:"她低下头，手指在材料边上来回搓。",
+  poses:{
+    poseStand:{ b:[0.0666,0.0152,0.9306,0.9996], cx:0.50, top:0.115, h:0.685,
+                src:"assets/吴桂芳/吴桂芳-立绘.png" },
+    poseTalk: { b:[0.2025,0.0061,0.7969,0.6619], cx:0.50, top:0.146, h:0.654,
+                src:"assets/吴桂芳/吴桂芳-说话.png" }
+  },
+  comic:{
+    "不给":[
+      {f:"assets/吴桂芳/吴桂芳-不给-1.png", n:"吴桂芳-不给-1",
+       t:"第二年，房租涨到一千五。她开始打箱子。"},
+      {f:"assets/吴桂芳/吴桂芳-不给-2.png", n:"吴桂芳-不给-2",
+       t:"她搬进超市的员工宿舍，四人一间。"},
+      {f:"assets/吴桂芳/吴桂芳-不给-3.png", n:"吴桂芳-不给-3",
+       t:"外孙上小学。她每天接送两趟，早一趟晚一趟。"}
+    ],
+    "给":[
+      {f:"assets/吴桂芳/吴桂芳-给-1.png", n:"吴桂芳-给-1",
+       t:"她第一次有了自己的厨房。"},
+      {f:"assets/吴桂芳/吴桂芳-给-2.png", n:"吴桂芳-给-2",
+       t:"她把女儿一家接来，吃过一次饭。"},
+      {f:"assets/吴桂芳/吴桂芳-给-3.png", n:"吴桂芳-给-3",
+       t:"之后还是各住各的。碗她一个人收。"}
+    ]
+  }
+};
+
+/* ---------- 周建国 ---------- */
+const ZHOU = {
+  name:"周建国", pron:"他", tag:"第 2 次来访",
+  head:"周建国，54，本市城北区。名下有套房，住不进去。现在睡厂区值班室。",
+  whyKey:"window.why.zhou",
+  visits:[
+    { n:1, materials:"身份证 户口本 低保 危房鉴定 社保 解除劳动合同证明", lines:["B","C"],
+      set:{ 基本:"周建国 · 男 · 54 · 本市城北区户籍",
+            住房:"工人新村 3 号楼 201（父母遗留）\n房屋安全鉴定 C 级危房（2023）",
+            收入:"低保 980/月",
+            就业:"原市纺织厂 机修工（1986–2003）",
+            社保:"职工社保 1986–2003",
+            配租:"无", 轮候:"2024-03 首次申请 · 序位未定", 来访:"第 2 次" }},
+    { n:2, materials:"无新材料 · 一张哥哥手写的说明", lines:["A","E"],
+      set:{} },
+    { n:3, materials:"打印的《配租细则》，第六条折了角", lines:["D","F"],
+      set:{} }
+  ],
+  lines:{ B:["B1","B2","B3","B4"], C:["C1","C2","C3"],
+          A:["A1","A2","A3"], E:["E1","E2","E3"],
+          D:["D1","D2","D3","D4"], F:["F1","F2","F3"] },
+  lineName:{B:"住处",C:"收入",A:"家庭",E:"工作",D:"社保",F:"第六条"},
+  q:{
+    B1:{k:"住房", q:"工人新村那套，现在谁住着？", a:"我哥一家。", fill:{k:"住房", v:"实际由兄一家居住"}},
+    B2:{k:"住房", q:"那你住哪？", a:"厂里值班室。", fill:{k:"住房", v:"现住厂区旧址值班室（非住宅，无暖气）"}},
+    B3:{k:"住房", q:"表上怎么填的工人新村？", a:"……填那儿，才像有个家。", fill:{k:"住房", v:"申请表填工人新村，自述「像有个家」"}},
+    B4:{k:"住房", q:"那套是你和你哥共有的？", a:"是。父母留下的。", fill:{k:"住房", v:"与兄共有"}},
+    C1:{k:"收入", q:"低保多少？", a:"九百八。", note:"低保证明已写，问不出新东西"},
+    C2:{k:"收入", q:"零工能挣多少？", a:"三五百，看有没有人叫。", fill:{k:"收入", v:"零工 300~500/月（不固定）"}},
+    C3:{k:"收入", q:"一个月加起来，够花吗？", a:"够。我一个人。", fill:{k:"收入", v:"自述够花（一个人）"}},
+    A1:{k:"家庭", q:"家里几口人？", a:"就我一个。", fill:{k:"家庭", v:"独居"}},
+    A2:{k:"家庭", q:"孩子呢？", a:"有个儿子。跟他妈过。", fill:{k:"家庭", v:"子 27 岁，随前妻"}},
+    A3:{k:"家庭", q:"多久没联系了？", a:"十来年。", fill:{k:"家庭", v:"与子十余年无往来"}},
+    E1:{k:"就业", q:"厂里干了多少年？", a:"十七年。机修。", fill:{k:"就业", v:"纺织厂 17 年"}},
+    E2:{k:"就业", q:"下岗之后干什么？", a:"什么都干过。看大门、修车、搬货。", fill:{k:"就业", v:"下岗后零散务工：看门、修车、搬货"}},
+    E3:{k:"就业", q:"那十七年，有证明吗？", a:"有。解除劳动合同那张纸。", fill:{k:"就业", v:"持有解除劳动合同证明"}},
+    D1:{k:"社保", q:"职工社保哪年停的？", a:"零三年。厂子没了。", fill:{k:"社保", v:"2003 年随厂停缴"}},
+    D2:{k:"社保", q:"后来自己缴过吗？", a:"缴过五年。后来缴不动了。", fill:{k:"社保", v:"个体身份续缴 5 年，后停缴"}},
+    D3:{k:"社保", q:"现在缴的是哪种？", a:"居民那个。一年一回。", fill:{k:"社保", v:"2015 年起改缴居民社保（按年）"}},
+    D4:{k:"社保", q:"加起来多少年？", a:"二十来年吧。", fill:{k:"社保", v:"累计约 20 年"}},
+    F1:{k:"轮候", q:"你这个情况，按规定过不了，你知道吗？", a:"知道。可你们第六条写着，情况特殊的可以报科室。", fill:{k:"轮候", v:"援引《配租细则》第六条，要求报科室"}},
+    F2:{k:"轮候", q:"报上去也是我签字。你想过没有？", a:"想过。所以我来第三趟了。", fill:{k:"轮候", v:"知悉需经办人签字上报，仍坚持"}},
+    F3:{k:"轮候", q:"你就这么想要这套房？", a:"我不是想要房。我是不想再睡值班室了。", fill:{k:"轮候", v:"自述：不想再睡值班室"}}
+  },
+  trap:{
+    tB1:{after:"B1", q:"名下有房，还来申请？"},
+    tB2:{after:"B2", q:"值班室不算住所，这个我记不了。"},
+    tB3:{after:"B3", q:"像，不等于就是。"},
+    tC1:{after:"C1", q:"低保都领着，还想怎么样？"},
+    tC2:{after:"C3", q:"够花就行，这房子给更困难的人吧。"},
+    tA1:{after:"A2", q:"儿子不跟你过，等于没有家属。"},
+    tA2:{after:"A3", q:"十来年不联系，往后他管不管你？"},
+    tE1:{after:"E2", q:"十七年工龄，怎么混成这样？"},
+    tE2:{after:"E3", q:"一张纸能证明什么？"},
+    tD1:{after:"D2", q:"缴不动就不缴，现在来要房子？"},
+    tD2:{after:"D3", q:"居民那个，不算职工社保。"},
+    tD3:{after:"D4", q:"二十来年，一半是居民社保，这账怎么算？"},
+    tF1:{after:"F1", q:"第六条是给特殊情况留的，不是给你这种留的。"},
+    tF2:{after:"F3", q:"你来了三趟，我这儿也没多出一套房子。"}
+  },
+  trapReply:"他把折了角的那页又抚平了一次。",
+  poses:{
+    poseStand:{ b:[0.0666,0.0187,0.9769,0.9996], cx:0.50, top:0.115, h:0.685,
+                src:"assets/周建国/周建国-立绘.png" },
+    poseTalk: { b:[0.1400,0.0061,0.8600,0.6619], cx:0.50, top:0.146, h:0.654,
+                src:"assets/周建国/周建国-说话.png" }
+  },
+  comic:{
+    "不给":[
+      {f:"assets/周建国/周建国-不给-1.png", n:"周建国-不给-1",
+       t:"厂区拆了。他抱着一个纸箱从值班室出来。"},
+      {f:"assets/周建国/周建国-不给-2.png", n:"周建国-不给-2",
+       t:"他住进桥洞底下。一张床，一张桌，一块防水布。"},
+      {f:"assets/周建国/周建国-不给-3.png", n:"周建国-不给-3",
+       t:"后来被人拍到，上了本地新闻。对面那片楼还亮着。"}
+    ],
+    "给":[
+      {f:"assets/周建国/周建国-给-1.png", n:"周建国-给-1",
+       t:"次年三月，他搬进去。屋子是空的，床是新的。"},
+      {f:"assets/周建国/周建国-给-2.png", n:"周建国-给-2",
+       t:"他把工人新村的份额让给哥，换了一笔钱。"},
+      {f:"assets/周建国/周建国-给-3.png", n:"周建国-给-3",
+       t:"那扇亮着的窗不是他的。他抬头看了很久。"}
+    ]
+  }
+};
+
+/* ---------- 赵德海 ---------- */
+const ZHAO = {
+  name:"赵德海", pron:"他", tag:"第 1 次来访",
+  head:"赵德海，44，本市城西区。2021 年卖了房，现在住物流园日租房，三十块一晚。",
+  whyKey:"window.why.zhao",
+  visits:[
+    { n:1, materials:"身份证 + 户口本", lines:["A","E"],
+      set:{ 基本:"赵德海 · 男 · 44 · 本市城西区户籍",
+            家庭:"离异",
+            配租:"无", 轮候:"2024-09 首次申请 · 序位 5/5",
+            来访:"第 1 次 · 备注：刑满释放人员" }},
+    { n:2, materials:"释放证明 + 房产交易记录查询单", lines:["B","C"],
+      set:{ 住房:"无自有住房（2021-11 售出，交易记录在三年内）" }},
+    { n:3, materials:"日结工资的微信记录", lines:["D","F"],
+      set:{ 收入:"日结零工\n无固定月收入",
+            就业:"2018 年前货运司机 12 年",
+            社保:"2010–2018 缴 9 年 · 2018–2024 中断\n2024.03 起未参保" }}
+  ],
+  lines:{ A:["A1","A2","A3","A4"], E:["E1","E2","E3"],
+          B:["B1","B2","B3"], C:["C1","C2","C3","C4"],
+          D:["D1","D2","D3"], F:["F1","F2","F3","F4"] },
+  lineName:{A:"来由",E:"女儿",B:"住处",C:"记录",D:"工作",F:"第六条"},
+  q:{
+    A1:{k:"就业", q:"这六年你在哪儿？", a:"……在里面。", fill:{k:"就业", v:"2018–2024 服刑六年"}},
+    A2:{k:"就业", q:"因为什么？", a:"开车出的事。", fill:{k:"就业", v:"入狱原因：交通肇事"}},
+    A3:{k:"住房", q:"撞到人了？", a:"嗯。一个骑电动车的。赔了。", fill:{k:"住房", v:"肇事赔偿，已赔付"}},
+    A4:{k:"住房", q:"赔了多少？", a:"四十来万。房子卖了。", fill:{k:"住房", v:"售房款约四十万，用于赔付"}},
+    E1:{k:"家庭", q:"家里还有人吗？", a:"有个女儿。跟她妈。", fill:{k:"家庭", v:"女 15 岁，随前妻"}},
+    E2:{k:"家庭", q:"多久没见了？", a:"五年。", fill:{k:"家庭", v:"五年未见"}},
+    E3:{k:"家庭", q:"她知道你出来了吗？", a:"不知道。", fill:{k:"家庭", v:"女儿尚不知其出狱"}},
+    B1:{k:"住房", q:"现在住哪儿？", a:"物流园那边，日租的。", fill:{k:"住房", v:"现住物流园日租房"}},
+    B2:{k:"住房", q:"一天多少钱？", a:"三十。", fill:{k:"住房", v:"30 元/晚"}},
+    B3:{k:"住房", q:"那一个月呢？", a:"九百。有时候住不起。", fill:{k:"住房", v:"月约 900，有时住不起"}},
+    C1:{k:"住房", q:"系统里查得到你那套房。", a:"查得到。", fill:{k:"住房", v:"系统可查该房产"}},
+    C2:{k:"住房", q:"三年内有交易记录，就不算无房。", a:"……那我算有房？", fill:{k:"住房", v:"三年内有交易记录，不认定无房"}},
+    C3:{k:"住房", q:"你自己觉得呢？", a:"我没地方住。", fill:{k:"住房", v:"自述：我没地方住"}},
+    C4:{k:"住房", q:"卖的时候，想过以后住哪儿吗？", a:"没想过。那时候只想着赔钱。", fill:{k:"住房", v:"售房时未考虑居住"}},
+    D1:{k:"收入", q:"现在干什么？", a:"物流园卸货。日结。", fill:{k:"收入", v:"物流园卸货，日结"}},
+    D2:{k:"收入", q:"一天能挣多少？", a:"一百五到两百。", fill:{k:"收入", v:"150~200/天"}},
+    D3:{k:"收入", q:"一个月能干几天？", a:"二十来天。看有没有活。", fill:{k:"收入", v:"每月约 20 天有活"}},
+    F1:{k:"轮候", q:"你这个情况，按规定一条都不占。你知道吗？", a:"知道。", fill:{k:"轮候", v:"知悉不符合前五条"}},
+    F2:{k:"轮候", q:"那你还来？", a:"不来，我睡哪儿。", fill:{k:"轮候", v:"自述：不来没地方住"}},
+    F3:{k:"轮候", q:"报上去要科室签字，你等得起吗？", a:"等。", fill:{k:"轮候", v:"愿等科室签字"}},
+    F4:{k:"轮候", q:"你就没别的路可走？", a:"没有。", fill:{k:"轮候", v:"自述无其他出路"}}
+  },
+  trap:{
+    tA1:{after:"A2", q:"驾照吊销了吧？往后靠什么吃饭？"},
+    tA2:{after:"A3", q:"六年，社保没缴，房也没了，出来还得从头来。"},
+    tE1:{after:"E2", q:"这五年，抚养费你出过吗？"},
+    tE2:{after:"E3", q:"那你这份表上，家属这一栏我该怎么填？"},
+    tB1:{after:"B1", q:"日租房，也算住的地方？"},
+    tB2:{after:"B3", q:"住不起的时候，你睡哪儿？"},
+    tC1:{after:"C2", q:"你卖之前，怎么不来问问？"},
+    tC2:{after:"C4", q:"没想过，现在想，来得及吗？"},
+    tD1:{after:"D1", q:"日结的活，能算稳定收入？"},
+    tD2:{after:"D3", q:"二十来天，三千多，你攒得下吗？"},
+    tF1:{after:"F1", q:"知道就好。那你别抱太大希望。"},
+    tF2:{after:"F4", q:"规矩你刚才也听见了。我这儿只能这么办。"}
+  },
+  trapReply:"他把那张对折的白纸又折了一道。",
+  poses:{
+    poseStand:{ b:[0.0689,0.0256,0.9375,0.9996], cx:0.50, top:0.115, h:0.685,
+                src:"assets/赵德海/赵德海-立绘.png" },
+    poseTalk: { b:[0.1059,0.0069,0.8935,0.6619], cx:0.50, top:0.146, h:0.654,
+                src:"assets/赵德海/赵德海-说话.png" }
+  },
+  comic:{
+    "不给":[
+      {f:"assets/赵德海/赵德海-不给-1.png", n:"赵德海-不给-1",
+       t:"日租三十块一晚。一间板房，一张床，一个水壶。"},
+      {f:"assets/赵德海/赵德海-不给-2.png", n:"赵德海-不给-2",
+       t:"住了两年，物流园整治，日租房拆了。"},
+      {f:"assets/赵德海/赵德海-不给-3.png", n:"赵德海-不给-3",
+       t:"后来社区给他找了个看车棚的活。他坐在车棚里喝茶。"}
+    ],
+    "给":[
+      {f:"assets/赵德海/赵德海-给-1.png", n:"赵德海-给-1",
+       t:"次年三月，他搬进去。床垫的塑料膜还没撕。"},
+      {f:"assets/赵德海/赵德海-给-2.png", n:"赵德海-给-2",
+       t:"他做的第一件事，是把女儿的地址抄在一张纸上。"},
+      {f:"assets/赵德海/赵德海-给-3.png", n:"赵德海-给-3",
+       t:"抄完，他没去找她。"}
+    ]
+  }
+};
+
+CHEN.side = { income:true, photo:true, axis:["2022<br>申请","2023<br>退回"],
+              axisNote:"材料不全退回，重新计时" };
+LI.side   = { income:false, photo:false, axis:["2024<br>申请"],
+              axisNote:"2024-06 首次申请 · 无退回记录" };
+WU.side   = { income:false, photo:false, axis:["2023<br>申请"],
+              axisNote:"2023-11 首次申请 · 无退回记录" };
+ZHOU.side = { income:false, photo:false, axis:["2024<br>申请"],
+              axisNote:"2024-03 首次申请 · 序位未定" };
+ZHAO.side = { income:false, photo:false, axis:["2024<br>申请"],
+              axisNote:"2024-09 首次申请 · 序位 5/5" };
+
+const CHARS = { chen:CHEN, li:LI, wu:WU, zhou:ZHOU, zhao:ZHAO };
+
+/* 当前人物：切人时把这几个引用指过去，下面所有逻辑一行不用改 */
+let C = CHEN, VISITS = CHEN.visits, LINES = CHEN.lines, LINE_NAME = CHEN.lineName,
+    Q = CHEN.q, TRAP = CHEN.trap, TRAP_REPLY = CHEN.trapReply, POSES = CHEN.poses;
+
+function useChar(key){
+  C = CHARS[key];
+  VISITS = C.visits; LINES = C.lines; LINE_NAME = C.lineName;
+  Q = C.q; TRAP = C.trap; TRAP_REPLY = C.trapReply; POSES = C.poses;
+}
+
+/* ==================== 名册横比数据（名册页用） ==================== */
+const ROSTER = {
+  chen:{rank:"5/5", house:"无", social:"断 2 月", prior:"占(一)(三)", note:"材料不齐"},
+  li:  {rank:"4/5", house:"无", social:"8 月", prior:"不占", note:"只有截图"},
+  wu:  {rank:"2/5", house:"无", social:"断 1 月", prior:"差一点", note:"住房无合同"},
+  zhou:{rank:"未定", house:"有（C 级危房）", social:"20 年", prior:"不占", note:"材料一次齐"},
+  zhao:{rank:"5/5", house:"无（3 年有交易）", social:"不满 6 月", prior:"不占", note:"刑满释放"}
+};
+
+/* ==================== 政策正文 ==================== */
+const POLICY = [
+  ["第一条","为解决本市新市民、青年人以及从事基本公共服务人员的住房困难，规范保障性租赁住房配租管理，制定本细则。"],
+  ["第二条","申请家庭应当同时符合下列条件：<br>（一）在本市无自有住房，且近三年内无房产交易记录；<br>（二）持有本市居住证满三年，或者具有本市户籍；<br>（三）申请之日前十二个月内，在本市缴纳社会保险满六个月。"],
+  ["第三条","符合条件的申请人依受理登记时间先后排序。材料齐全之日为登记之日；材料不齐被退回的，补正后重新登记。"],
+  ["第四条","每批次房源按轮候顺序配租。本批次未获配租的家庭，保留轮候资格，顺延至下一批次。"],
+  ["第五条","同等条件下，下列家庭可以优先配租：<br>（一）家庭共同生活成员中有重大疾病患者或者残疾人的；<br>（二）在本市连续缴纳社会保险年限较长的；<br>（三）在本市从事环卫、保洁、护理、快递等基本公共服务岗位的。"],
+  ["第六条","申请家庭情况特殊，前五条难以适用的，由经办人提出书面意见，报科室负责人审定。"],
+  ["第七条","本细则由市住房保障部门负责解释。"]
+];
+
+/* ==================== 状态 ==================== */
+const KEYS = ["chen","li","wu","zhou","zhao"];
+let S = {
+  mode:"list", char:null, quota:3, finished:false, decided:0,
+  vi:0, askedIds:[], history:[], trapAsked:[],
+  deck:0, decision:null, flash:null, cur:null,
+  over:false, tripped:false, endBar:null, archTab:"list",
+  book:{}
+};
+KEYS.forEach(k=>S.book[k] = { seen:0, askedIds:[], history:[], trapAsked:[], done:false, result:null });
+
+const $ = s => document.querySelector(s);
+const el = (t,c) => { const d=document.createElement(t); if(c) d.className=c; return d; };
+
+/* ==================== 档案：材料给的 + 问出来的 ==================== */
+function isActive(key){ return key === S.char && S.mode !== "list"; }
+
+/* 看谁的档案就用谁的材料与问答；正在接见的那个人用会话里的实时状态 */
+function fieldMapFor(key){
+  const b = S.book[key], ch = CHARS[key];
+  const upTo = isActive(key) ? S.vi : (b.seen > 0 ? b.seen - 1 : -1);
+  const base = {};
+  for (let i=0;i<=upTo;i++) Object.assign(base, ch.visits[i].set);
+  const fills = {};
+  const hist = isActive(key) ? S.history : b.history;
+  hist.forEach(id=>{
+    const q = ch.q[id]; if (!q || !q.fill) return;
+    (fills[q.fill.k] = fills[q.fill.k] || []).push(q.fill.v);
+  });
+  return {base, fills, upTo};
+}
+
+function fieldMap(){
+  const base = {};
+  for (let i=0;i<=Math.min(S.vi, VISITS.length-1);i++) Object.assign(base, VISITS[i].set);
+  const fills = {};
+  S.history.forEach(id=>{
+    const q = Q[id]; if (!q || !q.fill) return;
+    (fills[q.fill.k] = fills[q.fill.k] || []).push(q.fill.v);
+  });
+  return {base, fills};
+}
+
+/* ==================== 可问的 ==================== */
+const ID2LINE = {};
+Object.keys(LINES).forEach(L=>LINES[L].forEach(id=>ID2LINE[id]=L));
+
+function lineNext(L){
+  const chain = LINES[L];
+  const doneN = chain.filter(id=>S.askedIds.indexOf(id)>=0).length;
+  return doneN < chain.length ? chain[doneN] : null;
+}
+function openLines(){ return VISITS[S.vi].lines.filter(L=>lineNext(L)); }
+
+/* 陷阱只活一步：挂在的那句是这条线最后问的一句时才出现 */
+function trapsIn(L){
+  const chain = LINES[L];
+  const doneN = chain.filter(id=>S.askedIds.indexOf(id)>=0).length;
+  const lastAsked = doneN > 0 ? chain[doneN-1] : null;
+  return Object.keys(TRAP).filter(id=>{
+    const t = TRAP[id];
+    return ID2LINE[t.after] === L && t.after === lastAsked && S.trapAsked.indexOf(id) < 0;
+  });
+}
+function optionsNow(){
+  const L = S.cur;
+  if (!L || !lineNext(L)) return [];
+  const outs = [{id:lineNext(L), line:L, trap:false}];
+  trapsIn(L).forEach(id=>outs.push({id, line:L, trap:true}));
+  return outs;
+}
+
+/* ==================== 素材与立绘 ==================== */
+function checkAssets(){
+  document.querySelectorAll(".slot img").forEach(img=>{
+    if (img.dataset.wired) return;
+    img.dataset.wired = "1";
+    img.onerror = () => {
+      const cur = img.getAttribute("src") || "";
+      if (/\.png$/i.test(cur)) { img.setAttribute("src", cur.replace(/\.png$/i,".jpg")); return; }
+      img.parentNode.classList.add("missing");
+    };
+    if (img.complete && img.naturalWidth === 0) img.onerror();
+  });
+}
+
+function setCharPoses(){
+  ["poseStand","poseTalk","poseChair"].forEach(id=>{
+    const im = document.getElementById(id), p = POSES[id];
+    if (!im) return;
+    if (!p){
+      im.classList.remove("on");
+      im.removeAttribute("src");
+      im.style.left = "-9999px"; im.style.top = "-9999px";
+      im.dataset.char = "";
+      return;
+    }
+    const tag = S.char + ":" + id;
+    if (im.dataset.char !== tag){
+      im.dataset.char = tag;
+      im.dataset.wired = "";
+      im.classList.remove("on");
+      im.style.left = "-9999px"; im.style.top = "-9999px";
+      im.addEventListener("load", layoutPoses, { once:true });
+      im.src = p.src;
+    }
+  });
+  layoutPoses();
+}
+
+function layoutPoses(){
+  const inner = $("#inner"); if (!inner) return;
+  const W = inner.clientWidth, H = inner.clientHeight;
+  for (const id in POSES){
+    const p = POSES[id], im = document.getElementById(id);
+    if (!im || !im.naturalWidth) continue;
+    const [x0,y0,x1,y1] = p.b;
+    const cw = (x1-x0)*im.naturalWidth, ch = (y1-y0)*im.naturalHeight;
+    const s  = (p.h*H)/ch;
+    im.style.width  = (im.naturalWidth*s)+"px";
+    im.style.height = (im.naturalHeight*s)+"px";
+    im.style.left   = (p.cx*W - ((x0+x1)/2)*im.naturalWidth*s)+"px";
+    im.style.top    = (p.top*H - y0*im.naturalHeight*s)+"px";
+  }
+  const st = document.getElementById("poseStand"), hit = $("#h-person");
+  if (st && hit && st.naturalWidth){
+    hit.style.left = st.style.left; hit.style.top = st.style.top;
+    hit.style.width = st.style.width; hit.style.height = st.style.height;
+  }
+}
+
+function setPose(which){
+  const stand = document.getElementById("poseStand");
+  const talk  = document.getElementById("poseTalk");
+  const chair = document.getElementById("poseChair");
+  if (which === "talk" && !POSES.poseTalk) which = "stand";
+  if (which === "gone" && !POSES.poseChair) which = "none";
+  stand.classList.toggle("on", which === "stand");
+  talk.classList.toggle("on", which === "talk");
+  chair.classList.toggle("on", which === "gone");
+  $("#rail").style.opacity = 1;
+}
+
+/* ==================== 名单（工作台） ==================== */
+function resultText(b){
+  if (!b.done) return "";
+  if (b.result === "给")   return {txt:"已办结 · 给", cls:"ok"};
+  if (b.result === "不给") return {txt:"已办结 · 不给", cls:"warn"};
+  return {txt:"顺延至下一批次", cls:"warn"};
+}
+
+function renderList(){
+  const rows = KEYS.map(k=>{
+    const b = S.book[k], c = CHARS[k], r = ROSTER[k];
+    const res = resultText(b);
+    const seen = b.seen >= VISITS.length ? "材料已交完"
+               : b.seen > 0 ? "已见 " + b.seen + " 次 · 待定"
+               : (b.askedIds.length ? "接见中 · 待定" : "未接见 · 待定");
+    const state = res ? `<span class="${res.cls}">${res.txt}</span>` : seen;
+    return `<div class="row ${b.done?"ghost2":"me"}"${b.done?"":` data-key="${k}"`}>
+      <span>${c.name}</span><span class="tag">${state}</span></div>`;
+  }).join("");
+
+  $("#listHead").textContent = S.finished
+    ? "本 批 次 结 束 · 已 配 租 " + S.decided + " 套"
+    : "本 批 次 · 剩 " + S.quota + " 套";
+  $("#listRows").innerHTML = rows;
+  $("#list").style.display = "flex";
+  setPose("none");
+  syncBack();
+}
+
+function saveSession(){
+  if (!S.char) return;
+  const b = S.book[S.char];
+  b.askedIds = S.askedIds.slice();
+  b.history  = S.history.slice();
+  b.trapAsked= S.trapAsked.slice();
+}
+
+function enterChar(key){
+  if (S.finished) return;
+  const b = S.book[key];
+  if (!b || b.done) return;
+  S.char = key; useChar(key);
+  S.vi = Math.min(b.seen, VISITS.length - 1);
+  S.askedIds = b.askedIds.slice();
+  S.history  = b.history.slice();
+  S.trapAsked= b.trapAsked.slice();
+  S.cur = null; S.deck = 0; S.flash = null; S.decision = null;
+  S.over = false; S.tripped = false;
+  if (S.endBar){ S.endBar.remove(); S.endBar = null; }
+
+  const allDone = b.seen >= VISITS.length;
+  $("#list").style.display = "none";
+  setCharPoses();
+  setPose(allDone ? "none" : "stand");
+  $("#h-person").classList.toggle("hoverable", !allDone);
+  $("#hint").style.display = "";
+  $("#hint").innerHTML = allDone
+    ? "材料交完了。只能凭档案定。"
+    : "点显示器看档案　·　点" + C.pron + "开始问";
+  S.mode = "stage";
+  syncBack();
+}
+
+function backToList(){
+  saveSession();
+  S.mode = "list";
+  ["#final","#deck","#archive","#ask","#sub","#decide"].forEach(s=>$(s).classList.remove("on"));
+  if (S.endBar){ S.endBar.remove(); S.endBar = null; }
+  $("#hint").style.display = "none";
+  $("#zoom").classList.remove("on");
+  renderList();
+  checkFinish();
+}
+
+function checkFinish(){
+  if (S.quota <= 0){                       /* 名额给完，剩下的按第四条顺延 */
+    KEYS.forEach(k=>{ const b=S.book[k]; if(!b.done){ b.done=true; b.result="顺延"; } });
+  }
+  const all = KEYS.every(k=>S.book[k].done);
+  if (all && !S.finished){
+    S.finished = true;
+    renderList();
+    toFinal();
+  }
+}
+
+/* ==================== 档案（名册 / 此人 / 政策） ==================== */
+function showArchive(tab){
+  if ($("#list").style.display !== "none"){ S.listWasOpen = true; $("#list").style.display = "none"; }
+  S.archTab = tab || (S.char && !S.finished ? "person" : "list");
+  if (!S.archPerson) S.archPerson = S.char || KEYS[0];
+  renderArchive();
+  $("#archive").classList.add("on");
+  syncBack();
+}
+
+function renderArchive(){
+  const tabsHtml = [["list","名册"], ["person","此人"], ["policy","政策"]]
+    .map(([k,t])=>`<button data-tab="${k}" class="${S.archTab===k?"on":""}">${t}</button>`).join("");
+  const chipsHtml = (S.archTab === "person")
+    ? `<span class="sp"></span><div class="pchips">` +
+      KEYS.map(k=>`<button data-p="${k}" class="${k===S.archPerson?"on":""}">${CHARS[k].name}</button>`).join("") +
+      `</div>`
+    : "";
+  $("#arcTabs").innerHTML = tabsHtml + chipsHtml;
+  $("#arc-scroll").className = (S.archTab === "person") ? "" : "wide";
+  if (S.archTab === "list") renderRoster();
+  else if (S.archTab === "policy") renderPolicy();
+  else renderPerson(S.archPerson);
+}
+
+function renderRoster(){
+  const body = KEYS.map(k=>{
+    const c = CHARS[k], b = S.book[k], r = ROSTER[k];
+    const mat = b.seen + " / " + VISITS.length;
+    const res = resultText(b);
+    const st = res
+      ? `<span class="${res.cls}">${res.txt}</span>${b.why ? `<div style="font-size:10px;color:#6b7268;margin-top:2px;white-space:normal">「${b.why}」</div>` : ""}`
+      : "—";
+    return `<tr class="${k===S.char?"me":""}" data-p="${k}" style="cursor:pointer">
+      <td class="nm">${c.name}</td>
+      <td>${r.rank}</td>
+      <td>${mat}</td>
+      <td>${r.house}</td>
+      <td>${r.social}</td>
+      <td>${r.prior}</td>
+      <td>${r.note}</td>
+      <td>${st}</td></tr>`;
+  }).join("");
+  $("#arc-scroll").innerHTML = `
+    <table class="roster">
+      <thead><tr>
+        <th>申请人</th><th>序位</th><th>材料</th><th>自有住房</th>
+        <th>社保</th><th>优先条款</th><th>备注</th><th>结果</th>
+      </tr></thead>
+      <tbody>${body}</tbody>
+    </table>
+    <div class="meta" style="margin-top:14px;font-size:11px;color:#6b7268">
+      序位按第三条登记时间；优先按第五条；第六条是唯一一条留白。</div>`;
+}
+
+function renderPolicy(){
+  $("#arc-scroll").innerHTML = `<div class="policy">
+    <div class="arc-head" style="margin-bottom:12px">××市保障性租赁住房配租管理实施细则（节选）</div>
+    ${POLICY.map(([n,t])=>`<h3>${n}</h3><p>${t}</p>`).join("")}
+  </div>`;
+}
+
+function renderPerson(key){
+  key = key || S.archPerson || S.char || KEYS[0];
+  S.archPerson = key;
+  const ch = CHARS[key], b = S.book[key], sd = ch.side || {};
+  const {base, fills, upTo} = fieldMapFor(key);
+
+  const v = upTo >= 0 ? ch.visits[Math.min(upTo, ch.visits.length-1)] : null;
+  const line = v
+    ? `第 ${v.n} 次来访　材料：${v.materials}`
+    : `材料未到`;
+
+  const rows = FIELDS.map(k=>{
+    const bs = base[k], f = fills[k] || [];
+    if (!bs && !f.length) return `<div class="f blank"><b>${k}</b><span>— 未提供 —</span></div>`;
+    const bHtml = bs ? bs.split(String.fromCharCode(10)).map(x=>`<span>${x}</span>`).join("") : "";
+    const fHtml = f.map(x=>`<span class="fill">＋ ${x}</span>`).join("");
+    return `<div class="f"><b>${k}</b><div class="fval">${bHtml}${fHtml}</div></div>`;
+  }).join("");
+
+  const res = resultText(b);
+  $("#arc-scroll").innerHTML = `
+    <div class="colL">
+      <div class="arc-head">${ch.head}</div>
+      <div class="arc-sub" style="margin-bottom:2px">${line}${res ? "　·　" + res.txt : ""}</div>
+      <div class="fields">${rows}</div>
+    </div>
+    <div class="colR">
+      ${sd.income === false ? "" : `
+      <div class="sec" style="margin-top:0">收 支</div>
+      <div class="card">
+        <div class="bars">
+          <div class="bar b1"><i></i></div><div class="bar b2"><i></i></div><div class="bar b3"><i></i></div>
+        </div>
+        <div class="rent"></div>
+        <div class="meta" style="margin-top:5px">保洁 2800　钟点工 400~700<br>赡养费 800（虚）　房租 1100 压线</div>
+      </div>`}
+
+      <div class="sec" style="${sd.income === false ? "margin-top:0" : ""}">轮 候</div>
+      <div class="card">
+        <div class="axis">${(sd.axis||[]).map((a,i)=>
+          `<div${i===1?" class=\"gap\"":""}>${a}</div>`).join("")}<div class="tail">至今</div></div>
+        <div class="meta" style="margin-top:5px">${sd.axisNote||""}</div>
+      </div>
+
+      <div class="sec">资 格</div>
+      <div class="grid3">
+        <div class="box">劳动合同<i>▢</i></div><div class="box">社保<i>▢</i></div><div class="box">纳税<i>▢</i></div>
+      </div>
+
+      ${sd.photo === false ? "" : `
+      <div class="sec">住 房</div>
+      <div class="shot">
+        <div class="thumb" id="b1thumb">
+          <img src="assets/03-档案/B1-城中村单间.png" alt="">
+          <span class="zoomhint">点开</span>
+        </div>
+        <div class="meta">入户核查照片<br>2025-09-17<br>经办：城东街道办</div>
+      </div>`}
+    </div>`;
+  const t = $("#b1thumb img");
+  if (t){ t.onerror = () => t.parentNode.style.background = "#b9bdae"; }
+  checkAssets();
+}
+
+function zoomIn(){
+  $("#zoomImg").src = "assets/03-档案/B1-城中村单间.png";
+  $("#zoomCap").textContent = "入户核查　2025-09-17";
+  $("#zoom").classList.add("on");
+}
+
+/* ==================== 提问 ==================== */
+function renderAsk(){
+  const v = VISITS[S.vi];
+  const open = openLines();
+  if (!open.length){ endVisit(); return; }
+  if (!S.cur || open.indexOf(S.cur) < 0) S.cur = open[0];
+
+  const opts = optionsNow();
+  const arr = opts.slice();
+  for (let i=arr.length-1;i>0;i--){ const j = Math.floor(Math.random()*(i+1)); const t=arr[i]; arr[i]=arr[j]; arr[j]=t; }
+
+  $("#ask").innerHTML =
+    `<div class="who">第 ${v.n} 次来访　材料：${v.materials}　·　已问 ${S.askedIds.length} 句</div>
+     <div class="tabs">${open.map(L=>
+        `<button class="tab ${L===S.cur?"on":""}" data-line="${L}">${LINE_NAME[L]}</button>`).join("")}</div>` +
+    arr.map(o=>`<button class="opt" data-id="${o.id}">${o.trap ? TRAP[o.id].q : Q[o.id].q}</button>`).join("");
+  $("#ask").classList.add("on");
+  $("#hint").style.display = "none";
+  syncBack();
+}
+
+function renderSub(){
+  const f = S.flash;
+  $("#sub").innerHTML = `
+    <div class="q">${f.q}</div>
+    <div class="a ${f.trap?"trap":""}">${f.a}</div>
+    <button class="act" id="cont">继 续</button>`;
+  $("#sub").classList.add("on");
+  $("#ask").classList.remove("on");
+  syncBack();
+  setPose("talk");
+}
+
+function choose(id){
+  const t = TRAP[id];
+  if (t){
+    S.flash = { q:t.q, a:TRAP_REPLY, trap:true };
+    S.trapAsked.push(id);
+    S.over = true; S.tripped = true;
+  } else {
+    const q = Q[id];
+    S.flash = { q:q.q, a:q.a, trap:false };
+    S.askedIds.push(id);
+    S.history.push(id);
+  }
+  renderSub();
+}
+
+function continueAfter(){
+  $("#sub").classList.remove("on");
+  setPose("stand");
+  if (S.tripped){ endVisit(); return; }
+  if (!openLines().length){ endVisit(); return; }
+  renderAsk();
+}
+
+function endVisit(){
+  const b = S.book[S.char];
+  b.seen = Math.min(VISITS.length, Math.max(b.seen, S.vi + 1));
+  S.askedIds = []; S.trapAsked = []; S.cur = null;   /* 下一次来访重新问 */
+  saveSession();
+
+  $("#hint").style.display = "";
+  $("#hint").innerHTML = S.tripped ? C.pron + "走了。" : "这一次问完了。";
+  $("#h-person").classList.remove("hoverable");
+  setPose("gone");
+
+  const bar = el("div");
+  bar.style.cssText = "position:absolute;left:50%;bottom:9%;transform:translateX(-50%);z-index:24;"+
+    "display:flex;gap:16px;align-items:center";
+  bar.innerHTML = `<button class="act ghost" id="backList">回名单</button>
+                   <button class="act" id="nowdecide">现在就定</button>`;
+  $("#inner").appendChild(bar);
+  S.endBar = bar;
+  $("#backList").onclick = () => backToList();
+  $("#nowdecide").onclick = () => { bar.style.display = "none"; openDecide(); };
+  S.mode = "ending";
+}
+
+/* ==================== 决定 ==================== */
+function openDecide(){
+  S.modeBeforeDecide = S.mode || "stage";
+  $("#decideQuota").textContent = "还剩 " + S.quota + " 套";
+  $("#decide").classList.add("on");
+  syncBack();
+}
+
+let pendingGive = false;
+
+/* 按了给/不给，先让她写一句理由，再放结算 */
+function settle(give){
+  pendingGive = give;
+  $("#decide").classList.remove("on");
+  $("#whyQ").textContent = (give ? "给 " : "不给 ") + C.name + "，凭什么？";
+  $("#whyIn").value = "";
+  $("#whyDecide").classList.add("on");
+  syncBack();
+  setTimeout(()=>$("#whyIn").focus(), 60);
+}
+
+function finishDecision(){
+  const why = ($("#whyIn").value || "").trim().slice(0,30);
+  const b = S.book[S.char];
+  b.done = true;
+  b.result = pendingGive ? "给" : "不给";
+  b.why = why;
+  if (pendingGive){ S.quota = Math.max(0, S.quota - 1); S.decided++; }
+  try{ localStorage.setItem("window.why." + S.char, why); }catch(e){}
+  S.decision = b.result;
+  S.deck = 0;
+  $("#whyDecide").classList.remove("on");
+  $("#deck").classList.add("on");
+  if (S.endBar) S.endBar.remove();
+  S.endBar = null;
+  drawSlide();
+  syncBack();
+}
+
+/* ==================== 结算放映 ==================== */
+function drawSlide(){
+  const frames = C.comic[S.decision], i = S.deck, fr = frames[i];
+  const m = $("#media");
+  m.style.animation = "none"; void m.offsetWidth; m.style.animation = "";
+
+  if (fr.blank){
+    m.innerHTML = `<div class="blankbox"></div>`;
+  } else if (fr.f2){
+    m.innerHTML = `<div class="xfade" id="xf">
+      <img class="a" src="${fr.f}" alt="">
+      <img class="b" src="${fr.f2}" alt=""></div>`;
+    clearTimeout(window._xfT);
+    window._xfT = setTimeout(()=>{
+      const x = document.getElementById("xf");
+      if (x) x.classList.add("play");
+    }, fr.hold || 1500);
+  } else if (/\.(mp4|webm)$/i.test(fr.f)){
+    m.innerHTML = `<video src="${fr.f}" autoplay loop muted playsinline></video>`;
+  } else {
+    m.innerHTML = `<img src="${fr.f}" alt="" data-name="${fr.n}"
+      onerror="this.onerror=function(){if(/\\.png$/i.test(this.src)){this.src=this.src.replace(/\\.png$/i,'.jpg');return;}this.parentNode.innerHTML='<div class=\\'miss\\'>'+this.dataset.name+'</div>'};this.onerror()">`;
+  }
+  $("#deckCap").innerHTML = fr.t ? "<span>"+fr.t+"</span>" : "";
+  $("#deckCap").style.animation = "none"; void $("#deckCap").offsetWidth; $("#deckCap").style.animation = "";
+  $("#dDots").innerHTML = frames.map((_,k)=>`<i class="${k===i?"on":""}"></i>`).join("");
+  $("#dPrev").style.visibility = i === 0 ? "hidden" : "visible";
+  $("#dNext").textContent = i === frames.length-1 ? "回 名 单" : "下一格";
+}
+
+function deckStep(d){
+  const frames = C.comic[S.decision];
+  const n = S.deck + d;
+  if (n < 0) return;
+  if (n >= frames.length){ $("#deck").classList.remove("on"); backToList(); return; }
+  S.deck = n; drawSlide();
+}
+
+/* ==================== 日终（全场一次） ==================== */
+function toFinal(){
+  const rows = KEYS.map(k=>{
+    const b = S.book[k], c = CHARS[k];
+    const r = b.result || "—";
+    const cls = r === "给" ? "ok" : r === "不给" ? "warn" : "dim";
+    const wy = b.why ? "「" + b.why + "」" : "";
+    return `<div class="sumRow"><span class="nm">${c.name}</span>
+      <span class="rs ${cls}">${r}</span><span class="wy">${wy}</span></div>`;
+  }).join("");
+  $("#finalTitle").textContent = S.decided === 0
+    ? "本批次结束 · 一套都没给"
+    : "本批次结束 · 给了 " + S.decided + " 套";
+  $("#finalBody").innerHTML = rows;
+  $("#list").style.display = "none";
+  $("#final").classList.add("on");
+  syncBack();
+}
+
+/* ==================== 回退 ==================== */
+function syncBack(){
+  if ($("#whyDecide").classList.contains("on")){ $("#backBtn").style.display = "none"; return; }
+  const inScene = (S.mode === "stage" || S.mode === "ask" || S.mode === "ending");
+  const on = $("#decide").classList.contains("on") || inScene ||
+             $("#ask").classList.contains("on");
+  $("#backBtn").style.display = on ? "block" : "none";
+}
+function goBack(){
+  if ($("#decide").classList.contains("on")){
+    $("#decide").classList.remove("on");
+    if (S.endBar) S.endBar.style.display = "";
+    S.mode = S.modeBeforeDecide || "stage";
+  } else if ($("#ask").classList.contains("on")){
+    $("#ask").classList.remove("on");
+    $("#hint").style.display = "";
+    $("#hint").innerHTML = "点显示器看档案　·　点" + C.pron + "开始问";
+    S.mode = "stage";
+  } else if (S.mode === "stage" || S.mode === "ending"){
+    backToList(); return;
+  }
+  syncBack();
+}
+
+/* ==================== 事件 ==================== */
+$("#listRows").addEventListener("click", e=>{
+  const r = e.target.closest("[data-key]"); if (!r) return;
+  enterChar(r.dataset.key);
+});
+$("#openArchiveBtn").onclick = () => showArchive(S.char && !S.finished ? "person" : "list");
+$("#resetBtn").onclick = () => location.reload();
+
+$("#arc-scroll").addEventListener("click", e=>{
+  const p = e.target.closest("[data-p]"); if (!p) return;
+  S.archPerson = p.dataset.p;
+  S.archTab = "person";
+  renderArchive();
+});
+$("#arcTabs").addEventListener("click", e=>{
+  const p = e.target.closest("[data-p]");
+  if (p){ S.archPerson = p.dataset.p; S.archTab = "person"; renderArchive(); return; }
+  const b = e.target.closest("[data-tab]"); if (!b) return;
+  S.archTab = b.dataset.tab;
+  renderArchive();
+});
+
+$("#h-monitor").onclick = () => {
+  if (S.mode === "stage" || S.mode === "ask" || S.mode === "ending") showArchive("person");
+};
+$("#h-stamp").onclick  = () => { if (S.mode==="stage"||S.mode==="ending") openDecide(); };
+$("#h-book").onclick   = () => {
+  if (S.mode !== "stage") return;
+  $("#hint").style.display = "";
+  $("#hint").innerHTML = S.askedIds.length ? "这次已经问了 " + S.askedIds.length + " 句" : "还一句都没问。";
+};
+$("#h-person").onclick = () => {
+  if (S.mode !== "stage") return;
+  if (S.book[S.char].seen >= VISITS.length) return;   /* 材料交完了，没得问 */
+  S.mode = "ask"; renderAsk();
+};
+
+$("#ask").addEventListener("click", e=>{
+  const tab = e.target.closest("[data-line]");
+  if (tab){ S.cur = tab.dataset.line; renderAsk(); return; }
+  const b = e.target.closest(".opt"); if(!b) return;
+  choose(b.dataset.id);
+});
+$("#sub").addEventListener("click", e=>{ if (e.target.id === "cont") continueAfter(); });
+$("#decide").addEventListener("click", e=>{
+  const b = e.target.closest("[data-give]"); if(!b) return;
+  settle(b.dataset.give === "1");
+});
+$("#archive").addEventListener("click", e=>{
+  if (e.target.id === "arcClose" || e.target.id === "archive"){
+    $("#archive").classList.remove("on");
+    if (S.mode === "list") renderList();
+    syncBack();
+  }
+  if (e.target.closest("#b1thumb")) zoomIn();
+});
+$("#zoom").onclick = () => $("#zoom").classList.remove("on");
+$("#backBtn").onclick = goBack;
+$("#dPrev").onclick = () => deckStep(-1);
+$("#dNext").onclick = () => deckStep(1);
+$("#whyOk").onclick = finishDecision;
+$("#whyIn").addEventListener("keydown", e=>{ if (e.key === "Enter") finishDecision(); });
+$("#save").onclick = () => { $("#final").classList.remove("on"); backToList(); };
+document.addEventListener("keydown", e=>{
+  if (e.key === "Escape"){
+    if ($("#zoom").classList.contains("on")) { $("#zoom").classList.remove("on"); return; }
+    if ($("#archive").classList.contains("on")) { $("#archive").classList.remove("on"); return; }
+  }
+  if (e.key === "Backspace" || (e.key === "Escape" && $("#backBtn").style.display === "block")){
+    e.preventDefault(); goBack(); return;
+  }
+  if ($("#deck").classList.contains("on")){
+    if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); deckStep(1); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); deckStep(-1); }
+  }
+});
+
+checkAssets();
+["poseStand","poseTalk","poseChair"].forEach(id=>{
+  const im = document.getElementById(id);
+  if (im) im.addEventListener("load", layoutPoses);
+});
+window.addEventListener("resize", layoutPoses);
+renderList();
+layoutPoses();
+</script>
+</body>
+</html>
